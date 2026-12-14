@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Sunset Coast</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; font-family: "Arial Black", Impact, "Helvetica Neue", Arial, sans-serif; color: #fff; user-select: none; }
+  #game canvas { display: block; }
+  .outline { text-shadow: -2px -2px 0 #000, 2px -2px 0 #000, -2px 2px 0 #000, 2px 2px 0 #000, 0 0 6px rgba(0,0,0,.6); }
+  #hud { position: fixed; inset: 0; pointer-events: none; display: none; }
+  #topright { position: absolute; top: 18px; right: 22px; text-align: right; }
+  #weapon { display: inline-flex; align-items: center; gap: 10px; background: rgba(0,0,0,.45); border: 2px solid rgba(255,255,255,.25); border-radius: 6px; padding: 6px 12px; font-size: 18px; }
+  #weapon small { font-size: 14px; color: #ddd; }
+  #clock { font-size: 22px; margin-top: 6px; }
+  #money { font-size: 34px; color: #7cf27c; margin-top: 2px; letter-spacing: 1px; }
+  #stars { font-size: 34px; letter-spacing: 3px; margin-top: 2px; }
+  #stars span { color: rgba(0,0,0,.45); -webkit-text-stroke: 1.5px rgba(255,255,255,.35); }
+  #stars span.on { color: #ffd23c; -webkit-text-stroke: 1.5px #000; }
+  #stars.flash span.on { animation: flash .5s steps(2) infinite; }
+  @keyframes flash { 50% { opacity: .25; } }
+  #mmwrap { position: absolute; left: 22px; bottom: 22px; width: 230px; }
+  #minimap { width: 230px; height: 190px; border-radius: 10px; border: 3px solid rgba(0,0,0,.7); box-shadow: 0 0 0 2px rgba(255,255,255,.2); display: block; }
+  .bars { display: flex; gap: 4px; margin-top: 4px; }
+  .bar { height: 9px; background: rgba(0,0,0,.6); border: 1px solid rgba(0,0,0,.8); flex: 1; position: relative; }
+  .bar i { position: absolute; left: 0; top: 0; bottom: 0; }
+  #hpbar i { background: linear-gradient(#6fe36f,#2f9e3a); }
+  #hpbar.low i { background: linear-gradient(#ff6b6b,#b31d1d); }
+  #arbar i { background: linear-gradient(#7fd0ff,#2a78c4); }
+  #area { position: absolute; right: 26px; bottom: 26px; text-align: right; font-size: 26px; font-style: italic; transition: opacity .6s; }
+  #area small { display: block; font-size: 18px; color: #ffcf6e; }
+  #speedo { position: absolute; right: 26px; bottom: 90px; font-size: 40px; text-align: right; display: none; }
+  #speedo small { font-size: 16px; }
+  #help { position: absolute; left: 22px; top: 18px; max-width: 360px; background: rgba(0,0,0,.72); border-radius: 6px; padding: 12px 16px; font-family: Arial, Helvetica, sans-serif; font-weight: bold; font-size: 15px; line-height: 1.4; display: none; }
+  #help b { color: #ffcf6e; }
+  #objective { position: absolute; left: 50%; bottom: 70px; transform: translateX(-50%); font-family: Arial, Helvetica, sans-serif; font-weight: bold; font-size: 21px; text-align: center; max-width: 70%; }
+  #objective .hl { color: #ffd23c; }
+  #timer { position: absolute; right: 26px; top: 190px; font-size: 30px; display: none; }
+  #big { position: absolute; left: 0; right: 0; top: 36%; text-align: center; font-size: 72px; letter-spacing: 3px; display: none; }
+  #big small { display: block; font-size: 28px; letter-spacing: 1px; color: #fff; }
+  #radio { position: absolute; top: 22px; left: 50%; transform: translateX(-50%); font-size: 24px; color: #ffcf6e; display: none; text-align: center; }
+  #radio small { display: block; font-size: 14px; color: #ddd; font-family: Arial, sans-serif; }
+  #cross { position: absolute; left: 50%; top: 50%; width: 22px; height: 22px; margin: -11px 0 0 -11px; display: none; }
+  #cross::before, #cross::after { content: ""; position: absolute; background: #fff; box-shadow: 0 0 2px #000; }
+  #cross::before { left: 10px; top: 0; width: 2px; height: 22px; }
+  #cross::after { top: 10px; left: 0; height: 2px; width: 22px; }
+  #cross.hit::before, #cross.hit::after { background: #ff4040; }
+  #hold { position: absolute; left: 50%; top: 60%; width: 260px; margin-left: -130px; display: none; text-align: center; font-size: 16px; }
+  #hold .bar { height: 14px; margin-top: 6px; }
+  #hold .bar i { background: #ffd23c; }
+  #dmg { position: absolute; inset: 0; box-shadow: inset 0 0 160px rgba(255,0,0,.0); transition: box-shadow .2s; }
+  #fullmap { position: fixed; inset: 0; background: rgba(5,10,20,.88); display: none; align-items: center; justify-content: center; pointer-events: none; }
+  #fullmap canvas { max-width: 92vw; max-height: 86vh; border: 3px solid #222; border-radius: 6px; }
+  #fullmap .legend { position: absolute; bottom: 20px; left: 50%; transform: translateX(-50%); font-family: Arial, sans-serif; font-size: 14px; }
+  .overlay { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; }
+  #title { background: radial-gradient(ellipse at 50% 120%, #ff7a3d 0%, #d6337d 35%, #3b1660 65%, #0a0620 100%); cursor: pointer; }
+  #title h1 { font-size: min(13vw, 130px); margin: 0; line-height: .95; font-style: italic; letter-spacing: -2px;
+    background: linear-gradient(180deg, #fff3b0 0%, #ffb347 35%, #ff4fa3 70%, #8a4dff 100%); -webkit-background-clip: text; background-clip: text; color: transparent;
+    filter: drop-shadow(4px 6px 0 rgba(0,0,0,.55)); }
+  #title .sub { font-size: 20px; letter-spacing: 6px; color: #ffe1f0; margin: 10px 0 28px; }
+  #title .go { font-size: 26px; padding: 12px 34px; border: 3px solid #fff; border-radius: 40px; animation: pulse 1.4s infinite; }
+  @keyframes pulse { 50% { transform: scale(1.06); background: rgba(255,255,255,.15); } }
+  .controls { margin-top: 30px; display: grid; grid-template-columns: auto auto auto auto; gap: 4px 18px; font-family: Arial, sans-serif; font-size: 14px; text-align: left; background: rgba(0,0,0,.35); padding: 14px 20px; border-radius: 10px; }
+  .controls b { color: #ffcf6e; text-align: right; }
+  .sunline { position: absolute; bottom: 0; left: 0; right: 0; height: 30%; background: repeating-linear-gradient(0deg, rgba(10,6,32,.8) 0 6px, transparent 6px 14px); pointer-events: none; }
+  #pause { background: rgba(0,0,0,.7); display: none; cursor: pointer; }
+  #pause h2 { font-size: 64px; margin: 0 0 10px; font-style: italic; color: #ffb347; }
+  #shop { position: absolute; left: 22px; top: 18px; background: rgba(0,0,0,.8); border: 2px solid #ffcf6e; border-radius: 8px; padding: 14px 18px; font-family: Arial, sans-serif; font-weight: bold; display: none; min-width: 300px; }
+  #shop h3 { margin: 0 0 8px; color: #ffcf6e; font-family: "Arial Black", Impact, sans-serif; }
+  #shop div { display: flex; justify-content: space-between; gap: 20px; padding: 3px 0; }
+  #shop div span:last-child { color: #7cf27c; }
+</style>
+</head>
+<body>
+<div id="game"></div>
+
+<div id="hud">
+  <div id="dmg"></div>
+  <div id="topright" class="outline">
+    <div id="weapon"><span id="wname">Fists</span><small id="wammo"></small></div>
+    <div id="clock">16:00</div>
+    <div id="money">$500</div>
+    <div id="stars"><span>★</span><span>★</span><span>★</span><span>★</span><span>★</span></div>
+  </div>
+  <div id="timer" class="outline"></div>
+  <div id="mmwrap">
+    <canvas id="minimap" width="230" height="190"></canvas>
+    <div class="bars"><div class="bar" id="hpbar"><i></i></div><div class="bar" id="arbar"><i></i></div></div>
+  </div>
+  <div id="speedo" class="outline"><span id="spd">0</span> <small>MPH</small></div>
+  <div id="area" class="outline"></div>
+  <div id="help"></div>
+  <div id="objective" class="outline"></div>
+  <div id="big" class="outline"></div>
+  <div id="radio" class="outline"></div>
+  <div id="cross"></div>
+  <div id="hold" class="outline"><span id="holdtxt">Holding up the store…</span><div class="bar"><i id="holdbar"></i></div></div>
+  <div id="shop"></div>
+</div>
+
+<div id="fullmap"><canvas id="bigmap"></canvas><div class="legend outline">
+  <span style="color:#ffd23c">● Contacts</span> &nbsp; <span style="color:#5cf">■ Safehouse</span> &nbsp; <span style="color:#ff5c5c">✚ Hospital</span> &nbsp; <span style="color:#6a8cff">★ Police</span> &nbsp; <span style="color:#ff9b3d">▲ Gun shop</span> &nbsp; <span style="color:#7cf27c">$ 24/7 store</span> &nbsp; — press M to close
+</div></div>
+
+<div id="title" class="overlay">
+  <h1>SUNSET<br>COAST</h1>
+  <div class="sub">PORT SOLANO · OPEN WORLD</div>
+  <div class="go">CLICK TO PLAY</div>
+  <div class="controls">
+    <b>WASD</b><span>Move / drive</span><b>Mouse</b><span>Look (arrow keys work too)</span>
+    <b>Left click</b><span>Shoot / punch</span><b>Right click</b><span>Aim</span>
+    <b>F</b><span>Enter / steal / exit vehicle</span><b>Shift</b><span>Sprint</span>
+    <b>Space</b><span>Jump / handbrake</span><b>1-5 / wheel</b><span>Switch weapon</span>
+    <b>R</b><span>Reload · radio station in a car</span><b>H</b><span>Horn</span>
+    <b>M</b><span>Map</span><b>E</b><span>Interact (shops, safehouse)</span>
+    <b>P / Esc</b><span>Pause</span><b>C</b><span>Change camera distance</span>
+  </div>
+  <div class="sunline"></div>
+</div>
+
+<div id="pause" class="overlay"><h2>PAUSED</h2><div class="outline" style="font-size:22px">Click to resume</div></div>
+
+<script src="three.min.js"></script>
+<script src="game.js"></script>
+</body>
+</html>

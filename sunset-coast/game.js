@@ -263,7 +263,22 @@ function sidewalkPt(bi, bj, side, t = 0.5) {
   if (side === 'w') return { x: r.x0 + o, z: lerp(r.z0, r.z1, t), face: Math.PI / 2 };
   return { x: r.x1 - o, z: lerp(r.z0, r.z1, t), face: -Math.PI / 2 };
 }
+const RAMPS = [
+  { x: 735, z: 200, a: 0, L: 14, W: 6, H: 3.2 }, { x: 735, z: 520, a: Math.PI, L: 14, W: 6, H: 3.2 },
+  { x: 750, z: 650, a: 0, L: 18, W: 7, H: 4.5 }, { x: -40, z: 300, a: 0, L: 16, W: 6, H: 3.8 },
+  { x: 300, z: -40, a: Math.PI / 2, L: 16, W: 6, H: 3.8 }, { x: 500, z: CITY + 40, a: -Math.PI / 2, L: 16, W: 6, H: 3.8 },
+];
+function rampHeight(x, z) {
+  let best = -1;
+  for (const r of RAMPS) {
+    const fx = Math.sin(r.a), fz = Math.cos(r.a), dx = x - r.x, dz = z - r.z;
+    const f = dx * fx + dz * fz, l = dx * fz - dz * fx;
+    if (f > 0 && f < r.L && Math.abs(l) < r.W / 2) best = Math.max(best, r.H * f / r.L);
+  }
+  return best;
+}
 function groundHeight(x, z) {
+  const rh = rampHeight(x, z); if (rh >= 0) return rh;
   if (x > PIER.x0 && x < PIER.x1 && z > PIER.z0 && z < PIER.z1) return clamp((x - PIER.x0) / 12, 0, 1) * 1.4;
   if (x < 0 || z < 0 || x > CITY || z > CITY) return 0;
   const lx = x % BLOCK, lz = z % BLOCK;
@@ -488,7 +503,7 @@ function buildWorld() {
   sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTex, color: 0xfff0c0, fog: false, depthWrite: false, blending: THREE.AdditiveBlending }));
   sunSprite.scale.set(160, 160, 1); scene.add(sunSprite);
 }
-let ocean, oceanBase, foamMesh, sunSprite, lampHeadMat, wheelObj; const wheelSpokes = [];
+let ocean, oceanBase, foamMesh, sunSprite, lampHeadMat, wheelObj; const wheelSpokes = [], clouds = [];
 
 // =====================================================================
 // LOCATIONS
@@ -498,6 +513,7 @@ const LOC = {
   hospital: sidewalkPt(3, 4, 'n', 0.5),
   police: sidewalkPt(5, 2, 's', 0.5),
   gunshop: sidewalkPt(6, 6, 'e', 0.5),
+  spray: sidewalkPt(3, 2, 'n', 0.5),
 };
 const STORES = [sidewalkPt(4, 3, 's', .3), sidewalkPt(6, 4, 'n', .6), sidewalkPt(3, 5, 'e', .4), sidewalkPt(7, 7, 'w', .5), sidewalkPt(5, 8, 's', .4), sidewalkPt(8, 2, 's', .6)];
 const CONTACTS = [
@@ -959,6 +975,12 @@ const sameNode = (a, b) => a && b && a[0] === b[0] && a[1] === b[1];
 function pickNext(to, from) { const ns = neighbors(to).filter(n => !sameNode(n, from)); return ns.length ? pick(ns) : from; }
 function nearestNode(x, z) { return [clamp(Math.round(x / BLOCK), 0, N), clamp(Math.round(z / BLOCK), 0, N)]; }
 
+function airTail(c, dt) {
+  c.vy -= 22 * dt; c.y += c.vy * dt; c.air += dt;
+  const gh = groundHeight(c.x, c.z);
+  if (c.y <= gh) { c.y = gh; if (c.vy < -8) { damageCar(c, (-c.vy - 8) * 2); Audio.thud(0.5 * Audio.vol(c.x, c.z)); if (c === player.car) shake = Math.max(shake, 0.4); } c.vy = 0; landed(c); }
+  pushCircle(c, c.T.wid * 0.55, c.y + 0.5);
+}
 function carPhysics(c, thr, steerIn, hand, dt) {
   const T = c.T;
   if (c.dead) { thr = 0; steerIn = 0; hand = true; }
@@ -968,6 +990,7 @@ function carPhysics(c, thr, steerIn, hand, dt) {
   else { c.speed -= Math.sign(c.speed) * Math.min(Math.abs(c.speed), (2 + Math.abs(c.speed) * 0.25) * dt); }
   if (hand) c.speed -= Math.sign(c.speed) * Math.min(Math.abs(c.speed), 10 * dt);
   c.steer = lerp(c.steer, steerIn, Math.min(1, dt * 7));
+  if (c.air > 0.05) { thr = 0; c.speed = c.vx * Math.sin(c.h) + c.vz * Math.cos(c.h); c.x += c.vx * dt; c.z += c.vz * dt; c.h += c.steer * dt * 0.6; return airTail(c, dt); }
   const sf = Math.min(1, Math.abs(c.speed) / 6);
   c.h += c.steer * T.turn * sf * dt * Math.sign(c.speed) * (hand ? 1.5 : 1) / (1 + Math.abs(c.speed) * 0.012);
   const fx = Math.sin(c.h), fz = Math.cos(c.h);
@@ -994,8 +1017,27 @@ function carPhysics(c, thr, steerIn, hand, dt) {
     }
   }
   c.water = inWater(c.x, c.z);
-  c.y = c.water ? lerp(c.y, -1.2, dt * 0.6) : groundHeight(c.x, c.z);
+  if (c.water) c.y = lerp(c.y, -1.2, dt * 0.6);
+  else {
+    const gh = groundHeight(c.x, c.z);
+    c.vy = c.vy || 0;
+    if (c.y > gh + 0.08) { // airborne
+      c.vy -= 22 * dt; c.y += c.vy * dt; c.air = (c.air || 0) + dt;
+      if (c.y <= gh) { c.y = gh; if (c.vy < -8) { damageCar(c, (-c.vy - 8) * 2); Audio.thud(0.5 * Audio.vol(c.x, c.z)); if (c === player.car) shake = Math.max(shake, 0.4); } c.vy = 0; landed(c); }
+    } else {
+      const slopeV = dt > 0 ? (gh - c.y) / dt : 0;
+      c.vy = clamp(slopeV, -2, 30); c.y = gh;
+      if (c.air) landed(c);
+    }
+  }
   if (c.water && !c.dead) { c.hp -= dt * 25; c.speed *= 1 - dt * 2; }
+}
+function landed(c) {
+  const t = c.air || 0; c.air = 0;
+  if (c === player.car && t > 1.1 && !c.dead) {
+    const bonus = Math.round(t * 120); S.money += bonus;
+    bigText('STUNT BONUS', `${t.toFixed(1)}s airtime · +$${bonus}`, '#4fe3ff', 2.2); Audio.blips([660, 990, 1320], 0.08, 0.12);
+  }
 }
 function damageCar(c, d, by) {
   if (c.dead) return;
@@ -1903,6 +1945,21 @@ const SHOP = [
   ['Pistol ammo ×48', 120, () => { S.ammo.pistol += 48; }],
   ['Body armor', 300, () => { S.armor = 100; }],
 ];
+let sprayCd = 0, sprayPt = null;
+function updateSpray(dt) {
+  sprayCd -= dt; const c = player.car;
+  if (!c || sprayCd > 0 || c.dead) return;
+  if (dist(c.x, c.z, sprayPt.x, sprayPt.z) > 4 || Math.abs(c.speed) > 2.5) return;
+  sprayCd = 8;
+  if (S.money < 100) { notify('Spray Shack: "No cash, no paint. $100."', 2.5); return; }
+  S.money -= 100;
+  const T = c.T, old = lam(c.color), nc = pick(T.colors.length > 1 ? T.colors.filter(x => x !== c.color) : T.colors);
+  c.mesh.traverse(o => { if (o.isMesh && o.material === old) o.material = lam(nc); });
+  c.color = nc; c.hp = T.hp; c.burn = 0;
+  const hadHeat = wanted.level > 0; clearWanted();
+  Audio.blips([300, 450, 600, 900], 0.1, 0.1);
+  bigText('FRESH PAINT', hadHeat ? 'New look — the cops lost you. −$100' : 'Repaired & resprayed. −$100', '#ff9be0', 2.5);
+}
 function updateShop() {
   const near = !player.car && dist(player.x, player.z, LOC.gunshop.x, LOC.gunshop.z) < 2;
   if (near !== shopOpen) {
@@ -1984,6 +2041,7 @@ function blipList() {
   l.push({ x: LOC.hospital.x, z: LOC.hospital.z, color: '#ff5c5c', icon: 'plus' });
   l.push({ x: LOC.police.x, z: LOC.police.z, color: '#6a8cff', icon: 'star' });
   l.push({ x: LOC.gunshop.x, z: LOC.gunshop.z, color: '#ff9b3d', icon: 'tri' });
+  l.push({ x: LOC.spray.x, z: LOC.spray.z, color: '#ff6fd8', icon: 'square' });
   for (const s of STORES) l.push({ x: s.x, z: s.z, color: '#7cf27c', icon: 'dollar', minor: true });
   for (const b of blips) l.push(Object.assign({ important: true }, b));
   for (const c of cars) if (c.driver === 'cop' && !c.dead) l.push({ x: c.x, z: c.z, color: Math.floor(now * 4) % 2 ? '#ff3030' : '#3060ff', small: true });
@@ -2150,6 +2208,7 @@ function updateHUD(dt) {
 // CONTACT MARKERS / MISC ANIMATION
 // =====================================================================
 function animateWorld(dt) {
+  for (const c of clouds) { c.position.x += dt * 4; if (c.position.x > 1700) c.position.x = -700; c.material.color.setScalar(0.25 + 0.75 * (1 - nightF)).lerp(cSet, 0.15); }
   for (const m of markers) { m.rotation.y += dt; m.material.opacity = 0.35 + Math.sin(now * 3) * 0.12; }
   for (const { s, m } of contactMarkers) { const v = !mission; s.visible = m.visible = v; s.position.y = 3.2 + Math.sin(now * 2) * 0.2; }
   // ocean waves
@@ -2181,7 +2240,7 @@ function frame() {
   }
   for (const p of [...peds]) updatePed(p, dt);
   updateWanted(dt); updateHeli(dt);
-  updateMissions(dt); updateShop(); updatePickups(dt);
+  updateMissions(dt); updateShop(); updateSpray(dt); updatePickups(dt);
   managePopulation(dt);
   updateFX(dt);
   updateSky(dt);
@@ -2205,6 +2264,24 @@ function titleCam(dt) {
 buildWorld();
 initFX();
 setupContacts();
+(function extras() {
+  for (const r of RAMPS) {
+    const sh = new THREE.Shape(); sh.moveTo(0, 0); sh.lineTo(r.L, 0); sh.lineTo(r.L, r.H); sh.lineTo(0, 0);
+    const g = new THREE.ExtrudeGeometry(sh, { depth: r.W, bevelEnabled: false }); g.translate(0, 0, -r.W / 2);
+    const m = new THREE.Mesh(g, lam(0xd9772b)); m.position.set(r.x, groundHeight(r.x - Math.sin(r.a) * 2, r.z - Math.cos(r.a) * 2), r.z); m.rotation.y = r.a - Math.PI / 2;
+    m.castShadow = m.receiveShadow = true; scene.add(m);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(r.W, 0.05, 0.6), lam(0xffffff));
+    stripe.position.set(r.x + Math.sin(r.a) * (r.L - 0.4), r.H + 0.02, r.z + Math.cos(r.a) * (r.L - 0.4)); stripe.rotation.y = r.a; scene.add(stripe);
+  }
+  sprayPt = curbPoint(LOC.spray);
+  makeMarker(sprayPt.x, sprayPt.z, 0xff6fd8, 3, 2.5);
+  signBoard('SPRAY SHACK', LOC.spray.x, LOC.spray.z, LOC.spray.face + Math.PI, '#2a0b2a', '#ff9be0');
+  const cloudTex = canvasTex(128, (g) => { for (let i = 0; i < 7; i++) { const x = 20 + Math.random() * 88, y = 50 + Math.random() * 30, r = 18 + Math.random() * 22; const gr = g.createRadialGradient(x, y, 0, x, y, r); gr.addColorStop(0, 'rgba(255,255,255,.9)'); gr.addColorStop(1, 'rgba(255,255,255,0)'); g.fillStyle = gr; g.fillRect(0, 0, 128, 128); } }, false);
+  for (let i = 0; i < 45; i++) {
+    const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: cloudTex, fog: false, transparent: true, opacity: 0.8, depthWrite: false }));
+    s.position.set(rand(-600, 1600), rand(160, 260), rand(-600, CITY + 600)); const k = rand(140, 280); s.scale.set(k, k * 0.55, 1); scene.add(s); clouds.push(s);
+  }
+})();
 placeWorldPickups();
 buildMapImage();
 // starter car outside the safehouse
@@ -2222,5 +2299,5 @@ $('title').addEventListener('click', () => {
   // spawn ambient around player now that we know where they are
   for (let i = 0; i < 8; i++) spawnCarNear(false);
 });
-window.__game = { mission: () => mission, exitCar, killTarget: (p) => killPed(p, 0, 0, 0, true), cam: () => ({ yaw, pitch, cx: camera.position.x, cy: camera.position.y, cz: camera.position.z }), S, player, cars, peds, wanted, setWanted, startMission: (i) => startMission(CONTACTS[i]) };
+window.__game = { spray: () => sprayPt, mission: () => mission, exitCar, killTarget: (p) => killPed(p, 0, 0, 0, true), cam: () => ({ yaw, pitch, cx: camera.position.x, cy: camera.position.y, cz: camera.position.z }), S, player, cars, peds, wanted, setWanted, startMission: (i) => startMission(CONTACTS[i]) };
 })();

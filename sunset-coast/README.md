@@ -3,7 +3,7 @@
 An original open-world crime sandbox set in **Port Solano**, a fictional neon-soaked coastal city. It runs entirely in the browser using Three.js, with no build step or server needed.
 
 ## Play
-Open `index.html` in a desktop browser (Chrome, Edge or Firefox) and click to start.
+Open `index.html` in a browser and click or tap to start. It works on phones in landscape, with an on-screen joystick, drag-to-look and touch buttons (with aim assist), and on desktop with keyboard and mouse.
 
 ## Features
 - 3D city of 100 blocks: Downtown towers, the art-deco Coral Strip, residential suburbs, parks, Palmetto Beach and Solano Pier

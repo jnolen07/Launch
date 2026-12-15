@@ -26,14 +26,16 @@ const $ = id => document.getElementById(id);
 // RENDERER / SCENE
 // =====================================================================
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+const IS_TOUCH = (window.matchMedia && matchMedia('(pointer: coarse)').matches) || ('ontouchstart' in window && navigator.maxTouchPoints > 0);
+if (IS_TOUCH) document.body.classList.add('touch');
+renderer.setPixelRatio(Math.min(devicePixelRatio, IS_TOUCH ? 1.25 : 1.5));
 renderer.setSize(innerWidth, innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 $('game').appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.fog = new THREE.Fog(0x9fd4ff, 120, 520);
+scene.fog = new THREE.Fog(0x9fd4ff, IS_TOUCH ? 90 : 120, IS_TOUCH ? 380 : 520);
 scene.background = new THREE.Color(0x9fd4ff);
 const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.25, 2000);
 
@@ -41,7 +43,7 @@ const hemi = new THREE.HemisphereLight(0xcfe8ff, 0x7a6a55, 1.0);
 scene.add(hemi);
 const sun = new THREE.DirectionalLight(0xfff1d0, 2.2);
 sun.castShadow = true;
-sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.mapSize.set(IS_TOUCH ? 1024 : 2048, IS_TOUCH ? 1024 : 2048);
 Object.assign(sun.shadow.camera, { left: -90, right: 90, top: 90, bottom: -90, near: 1, far: 500 });
 sun.shadow.bias = -0.0004;
 sun.shadow.normalBias = 0.05;
@@ -677,9 +679,71 @@ function onKey(code) {
   if (code.startsWith('Digit')) { const n = +code.slice(5) - 1; if (n >= 0 && n < WEAPONS.length && S.owned[WEAPONS[n].id]) { S.weapon = n; } }
   if (code === 'KeyQ') cycleWeapon(1);
 }
+// ---------- touch controls ----------
+const TC = { jx: 0, jy: 0, joyId: null, ox: 0, oy: 0, lookId: null, lx: 0, ly: 0, fire: false, horn: false };
+function initTouch() {
+  const root = $('touch'), joy = $('joy'), knob = $('knob');
+  const press = (k, down) => {
+    if (!started || (paused && k !== 'pause')) return;
+    if (k === 'fire') { TC.fire = down; if (!down) mouseDown = false; }
+    else if (k === 'jump') keys.Space = down;
+    else if (k === 'horn') TC.horn = down;
+    else if (down) {
+      if (k === 'aim') aiming = !aiming;
+      if (k === 'car') onKey('KeyF');
+      if (k === 'gun') cycleWeapon(1);
+      if (k === 'r') onKey('KeyR');
+      if (k === 'e') onKey('KeyE');
+      if (k === 'map') onKey('KeyM');
+      if (k === 'pause') setPaused(!paused);
+    }
+  };
+  const btnOf = (t) => { const el = document.elementFromPoint(t.clientX, t.clientY); return el && el.closest ? el.closest('[data-k]') : null; };
+  const held = new Map();
+  root.addEventListener('touchstart', e => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      const b = btnOf(t);
+      if (b) { held.set(t.identifier, b); b.classList.add('down'); press(b.dataset.k, true); continue; }
+      if (t.clientX < innerWidth * 0.42 && TC.joyId === null) {
+        TC.joyId = t.identifier; TC.ox = t.clientX; TC.oy = t.clientY;
+        joy.style.left = t.clientX + 'px'; joy.style.top = t.clientY + 'px'; knob.style.transform = '';
+      } else if (TC.lookId === null) { TC.lookId = t.identifier; TC.lx = t.clientX; TC.ly = t.clientY; }
+    }
+  }, { passive: false });
+  root.addEventListener('touchmove', e => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      if (t.identifier === TC.joyId) {
+        let dx = t.clientX - TC.ox, dy = t.clientY - TC.oy; const L = Math.hypot(dx, dy), R = 55;
+        if (L > R) { dx *= R / L; dy *= R / L; }
+        knob.style.transform = `translate(${dx}px,${dy}px)`;
+        const m = Math.hypot(dx, dy) / R, dead = 0.12;
+        const k = m < dead ? 0 : (m - dead) / (1 - dead) / (m || 1);
+        TC.jx = dx / R * k; TC.jy = dy / R * k;
+      } else if (t.identifier === TC.lookId && started && !paused) {
+        const sens = aiming ? 0.0035 : 0.0065;
+        yaw -= (t.clientX - TC.lx) * sens; pitch = clamp(pitch - (t.clientY - TC.ly) * sens * 0.8, -0.75, 0.9);
+        TC.lx = t.clientX; TC.ly = t.clientY; lastMouseMove = now;
+      }
+    }
+  }, { passive: false });
+  const end = e => {
+    e.preventDefault();
+    for (const t of e.changedTouches) {
+      if (held.has(t.identifier)) { const b = held.get(t.identifier); b.classList.remove('down'); press(b.dataset.k, false); held.delete(t.identifier); }
+      if (t.identifier === TC.joyId) { TC.joyId = null; TC.jx = TC.jy = 0; knob.style.transform = ''; joy.style.left = ''; joy.style.top = ''; }
+      if (t.identifier === TC.lookId) TC.lookId = null;
+    }
+  };
+  root.addEventListener('touchend', end, { passive: false });
+  root.addEventListener('touchcancel', end, { passive: false });
+  $('shop').addEventListener('click', e => { const r = e.target.closest('[data-buy]'); if (r) buy(+r.dataset.buy); });
+}
+initTouch();
 function setPaused(p) {
   paused = p; $('pause').style.display = p ? 'flex' : 'none';
-  if (p) { mouseDown = false; aiming = false; for (const k in keys) keys[k] = false; Audio.suspend(); }
+  if (p) { mouseDown = false; aiming = false; TC.fire = false; TC.jx = TC.jy = 0; for (const k in keys) keys[k] = false; Audio.suspend(); }
   else Audio.resume();
 }
 $('pause').addEventListener('click', () => {
@@ -781,7 +845,7 @@ const Audio = {
     let sd = 1e9;
     for (const k of cars) if (k.siren && !k.dead) sd = Math.min(sd, dist(k.x, k.z, player.x, player.z));
     this.sirG.gain.setTargetAtTime(clamp(1 - sd / 140, 0, 1) * 0.07, t, 0.2);
-    this.hornG.gain.setTargetAtTime(c && keys.KeyH ? 0.06 : 0, t, 0.02);
+    this.hornG.gain.setTargetAtTime(c && (keys.KeyH || TC.horn) ? 0.06 : 0, t, 0.02);
     this.waveG.gain.setTargetAtTime(clamp(1 - Math.abs(player.x - SHORE) / 70, 0, 1) * 0.12 * (0.7 + 0.3 * Math.sin(t * 0.8)), t, 0.3);
     Radio.tick();
   }
@@ -1444,6 +1508,18 @@ function playerFire() {
   if (S.clip[w.id] <= 0) { if (S.ammo[w.id] > 0) reload(); else { Audio.blips([200], 0.05, 0.08); fireCd = 0.3; } return true; }
   S.clip[w.id]--; fireCd = w.rate;
   camera.getWorldDirection(_v);
+  if (IS_TOUCH) { // aim assist: lock onto the nearest threat close to the crosshair
+    let best = null, bs = 0.16;
+    for (const p of peds) {
+      if (p.dead || p.car) continue;
+      const tx = p.x - camera.position.x, ty = p.y + 1.25 - camera.position.y, tz = p.z - camera.position.z, L = Math.hypot(tx, ty, tz);
+      if (L > w.range || L < 1) continue;
+      const ang = Math.acos(clamp((tx * _v.x + ty * _v.y + tz * _v.z) / L, -1, 1));
+      const score = ang * (p.state === 'attack' ? 0.6 : 1);
+      if (score < bs && lineOfSight(camera.position.x, camera.position.y, camera.position.z, p.x, p.y + 1.25, p.z)) { bs = score; best = { tx, ty, tz, L }; }
+    }
+    if (best) _v.set(best.tx / best.L, best.ty / best.L, best.tz / best.L);
+  }
   const cp = camera.position;
   // start ray at the point nearest to the shooter to avoid hitting things behind
   const src = player.car || player;
@@ -1509,7 +1585,7 @@ function updatePlayer(dt) {
 
   if (player.car) {
     const c = player.car;
-    const thr = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), st = (keys.KeyA ? 1 : 0) - (keys.KeyD ? 1 : 0);
+    const thr = clamp((keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) - TC.jy * 1.3, -1, 1), st = clamp((keys.KeyA ? 1 : 0) - (keys.KeyD ? 1 : 0) - TC.jx * 1.4, -1, 1);
     carPhysics(c, thr, st, keys.Space, dt);
     player.x = c.x; player.z = c.z; player.y = c.y; player.speed = Math.abs(c.speed);
     // run over peds
@@ -1526,12 +1602,13 @@ function updatePlayer(dt) {
     return;
   }
   // on foot
-  const fwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0), side = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0);
+  const fwd = (keys.KeyW ? 1 : 0) - (keys.KeyS ? 1 : 0) - TC.jy, side = (keys.KeyD ? 1 : 0) - (keys.KeyA ? 1 : 0) + TC.jx;
   const fx = Math.sin(yaw), fz = Math.cos(yaw), rx = -fz, rz = fx;
   let mx = fx * fwd + rx * side, mz = fz * fwd + rz * side;
   const ml = Math.hypot(mx, mz);
   const swim = inWater(player.x, player.z);
-  const sp = swim ? 2.5 : keys.ShiftLeft || keys.ShiftRight ? 8 : aiming ? 2.8 : 4.6;
+  const joyMag = Math.hypot(TC.jx, TC.jy);
+  const sp = (swim ? 2.5 : keys.ShiftLeft || keys.ShiftRight || joyMag > 0.92 ? 8 : aiming ? 2.8 : 4.6) * (joyMag > 0 && joyMag < 0.92 && !keys.KeyW ? Math.max(0.35, joyMag / 0.92) : 1);
   if (ml > 0) { mx /= ml; mz /= ml; }
   player.vx = lerp(player.vx, mx * sp, Math.min(1, dt * 12)); player.vz = lerp(player.vz, mz * sp, Math.min(1, dt * 12));
   player.x += player.vx * dt; player.z += player.vz * dt;
@@ -1845,7 +1922,7 @@ const MISSIONS = {
         blips.length = 0; blips.push({ x: st.x, z: st.z, color: '#7cf27c', route: true });
         const inside = !player.car && dist(player.x, player.z, st.x, st.z) < 2.2;
         if (WEAPONS[S.weapon].melee) objective('Go to the <span class="hl">24/7 store</span> — and have a gun out (1-5).');
-        else objective(inside ? '<span class="hl">Aim (right-click)</span> at the register to hold up the store.' : 'Go to the <span class="hl">24/7 store</span>.');
+        else objective(inside ? '<span class="hl">Aim (right-click / AIM)</span> at the register to hold up the store.' : 'Go to the <span class="hl">24/7 store</span>.');
         if (inside && aiming && !WEAPONS[S.weapon].melee) m.data.prog += dt / 7;
         $('hold').style.display = inside ? 'block' : 'none'; $('holdbar').style.width = (m.data.prog * 100) + '%';
         if (m.data.prog >= 1) {
@@ -1965,7 +2042,7 @@ function updateShop() {
   if (near !== shopOpen) {
     shopOpen = near;
     $('shop').style.display = near ? 'block' : 'none';
-    if (near) $('shop').innerHTML = '<h3>BULLSEYE ARMS</h3>' + SHOP.map((s, i) => `<div><span>${i + 1}. ${s[0]}</span><span>$${s[1]}</span></div>`).join('') + '<div style="color:#aaa;font-size:12px">Press a number to buy</div>';
+    if (near) $('shop').innerHTML = '<h3>BULLSEYE ARMS</h3>' + SHOP.map((s, i) => `<div data-buy="${i + 1}"><span>${i + 1}. ${s[0]}</span><span>$${s[1]}</span></div>`).join('') + `<div style="color:#aaa;font-size:12px">${IS_TOUCH ? 'Tap an item to buy' : 'Press a number or click to buy'}</div>`;
   }
 }
 function buy(n) {
@@ -2002,9 +2079,9 @@ function managePopulation(dt) {
   for (const c of cars) { if (c.driver === 'civ') traffic++; else if (!c.driver && !c.dead) parked++; }
   for (const p of peds) if (!p.dead && (p.kind === 'civ' || p.kind === 'beach')) civs++;
   const inCity = P.x < CITY + 40;
-  if (inCity && traffic < 26) { const c = spawnCarNear(false); }
+  if (inCity && traffic < (IS_TOUCH ? 18 : 26)) { const c = spawnCarNear(false); }
   if (inCity && parked < 10) spawnCarNear(false, true);
-  if (civs < 45) spawnCivilian();
+  if (civs < (IS_TOUCH ? 30 : 45)) spawnCivilian();
   // ambient patrol
   if (wanted.level === 0 && inCity) { let pol = 0; for (const c of cars) if (c.driver === 'cop') pol++; if (pol < 2 && Math.random() < 0.1) spawnCarNear(true); }
 }
@@ -2174,7 +2251,22 @@ function updateCamera(dt) {
 // HUD
 // =====================================================================
 let areaShown = '', areaT = 0, lastCarName = '';
+let lastLabels = '';
+function updateTouchLabels() {
+  if (!IS_TOUCH) return;
+  const inCar = !!player.car, w = WEAPONS[S.weapon];
+  const k = inCar + '|' + w.id + '|' + aiming;
+  if (k === lastLabels) return; lastLabels = k;
+  $('bJump').textContent = inCar ? 'BRAKE' : 'JUMP';
+  $('bCar').textContent = inCar ? 'EXIT' : 'CAR';
+  $('bR').textContent = inCar ? 'RADIO' : 'RELOAD';
+  $('bFire').textContent = w.melee && !inCar ? 'PUNCH' : 'FIRE';
+  $('bHorn').style.display = inCar ? 'flex' : 'none';
+  $('bE').style.display = inCar ? 'none' : 'flex';
+  $('bAim').classList.toggle('on', aiming);
+}
 function updateHUD(dt) {
+  updateTouchLabels();
   const w = WEAPONS[S.weapon];
   $('wname').textContent = w.name;
   $('wammo').textContent = w.melee ? '' : reloading > 0 ? 'reloading…' : `${S.clip[w.id]} / ${S.ammo[w.id]}`;
@@ -2197,8 +2289,8 @@ function updateHUD(dt) {
   // context hints
   if (helpT <= 0 && !player.car && !player.dead) {
     let hint = '';
-    if (dist(player.x, player.z, LOC.safe.x, LOC.safe.z) < 2.5) hint = 'Press <b>E</b> to sleep & save.';
-    else for (const c of cars) if (!c.dead && dist(c.x, c.z, player.x, player.z) < 4) { hint = c.driver ? 'Press <b>F</b> to steal this car.' : 'Press <b>F</b> to get in.'; break; }
+    if (dist(player.x, player.z, LOC.safe.x, LOC.safe.z) < 2.5) hint = IS_TOUCH ? 'Tap <b>USE</b> to sleep & save.' : 'Press <b>E</b> to sleep & save.';
+    else for (const c of cars) if (!c.dead && dist(c.x, c.z, player.x, player.z) < 4) { hint = IS_TOUCH ? (c.driver ? 'Tap <b>CAR</b> to steal this car.' : 'Tap <b>CAR</b> to get in.') : (c.driver ? 'Press <b>F</b> to steal this car.' : 'Press <b>F</b> to get in.'); break; }
     if (hint) { $('help').innerHTML = hint; $('help').style.display = 'block'; }
   }
   drawMinimap();
@@ -2214,7 +2306,7 @@ function animateWorld(dt) {
   // ocean waves
   const pa = ocean.geometry.attributes.position.array;
   for (let i = 0; i < pa.length; i += 3) { const x = oceanBase[i], z = oceanBase[i + 2]; pa[i + 1] = Math.sin(x * 0.05 + now * 1.2) * 0.25 + Math.cos(z * 0.07 + now * 0.9) * 0.2; }
-  ocean.geometry.attributes.position.needsUpdate = true; ocean.geometry.computeVertexNormals();
+  ocean.geometry.attributes.position.needsUpdate = true;
   foamMesh.material.opacity = 0.35 + Math.sin(now * 1.3) * 0.2; foamMesh.position.x = SHORE + 1 + Math.sin(now * 1.3) * 1.5;
   if (wheelObj) { wheelObj.rotation.z += dt * 0.15; wheelSpokes.forEach((s, i) => s.rotation.z = wheelObj.rotation.z + i * Math.PI / 12); }
 }
@@ -2229,6 +2321,7 @@ function frame() {
   dt = Math.min(dt, 0.05);
   if (!started || paused) { if (!started) { now += dt; titleCam(dt); renderer.render(scene, camera); } return; }
   now += dt;
+  if (TC.fire) mouseDown = true;
   updatePlayer(dt);
   for (const c of cars) if (c !== player.car) aiDrive(c, dt);
   carCollisions(dt);
@@ -2293,8 +2386,11 @@ requestAnimationFrame(frame);
 $('title').addEventListener('click', () => {
   $('title').style.display = 'none'; $('hud').style.display = 'block';
   started = true; Audio.init();
+  if (IS_TOUCH) {
+    try { const el = document.documentElement, f = el.requestFullscreen || el.webkitRequestFullscreen; if (f) { const r = f.call(el); if (r && r.then) r.then(() => { try { screen.orientation.lock('landscape').catch(() => { }); } catch (e) { } }).catch(() => { }); } } catch (e) { }
+  }
   try { const p = renderer.domElement.requestPointerLock(); if (p && p.catch) p.catch(() => { }); } catch (e) { }
-  notify('Welcome to <b>Port Solano</b>.<br>Walk into a lettered marker (<b>D</b>, <b>M</b>, <b>O</b>, <b>K</b>) on the map to take a job. Your ride is parked out front — press <b>F</b> near a car. <b>M</b> opens the map.', 9);
+  notify((IS_TOUCH ? 'Welcome to <b>Port Solano</b>.<br>Left thumb moves, right thumb looks. ' : 'Welcome to <b>Port Solano</b>.<br>') + 'Walk into a lettered marker (<b>D</b>, <b>M</b>, <b>O</b>, <b>K</b>) on the map to take a job. Your ride is parked out front — ' + (IS_TOUCH ? 'tap <b>CAR</b> near it. <b>MAP</b> opens the map.' : 'press <b>F</b> near a car. <b>M</b> opens the map.'), 9);
   yaw = player.h; pitch = -0.12;
   // spawn ambient around player now that we know where they are
   for (let i = 0; i < 8; i++) spawnCarNear(false);
